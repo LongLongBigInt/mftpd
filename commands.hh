@@ -5,13 +5,14 @@
 #include "types.hh"
 #include "message.hh"
 #include "internal.hh"
+#include <string_view>
 
 void do_USER(connection &c, const char *name) {
     if (c.ss == session_state::auth) {
         // 本用户重复USER视为已登录（防止某些客户端重试）
         // 否则不支持重新登录（连接中发送USER的语义有分歧：数据传输是否要断开？）
         // 建议用户使用语义更明确的 (ABOR)+REIN+USER
-        if (c.u.name == name) {
+        if (c.u && c.u->name == name) {
             respond<ftpd_code::logged_in>(c.stream);
         } else {
             respond<ftpd_code::invalid_argument,
@@ -30,9 +31,9 @@ void do_PASS(connection &c, const char *pass) {
         return;
     }
 
-    if (c.u.name.empty()) goto pass_fail;
+    if (!c.u) goto pass_fail;
 
-    if (c.u.pass.empty() || c.u.pass == pass) {
+    if (c.u->pass.empty() || c.u->pass == pass) {
         goto pass_success;
     }
 
@@ -46,7 +47,7 @@ pass_success:
     respond<ftpd_code::logged_in>(c.stream);
 
     DEBUG("Connection %d: User %s logged in",
-        c.stream.native_handle(), c.u.name.data());
+        c.stream.native_handle(), c.u->name.data());
 }
 
 // 将FTP路径转化为打印路径
@@ -54,16 +55,16 @@ pass_success:
 // 需要保证传入的路径已经正规化了
 std::string get_escaped_path(const char *formal_path) {
     const char quote = '"', *prefix = "/";
-    std::string res = prefix;
+    std::string path = prefix;
     
     for (const char *cur = formal_path; *cur; ++cur) {
-        res.push_back(*cur);
+        path.push_back(*cur);
         if (*cur == quote) {
-            res.push_back(*cur);
+            path.push_back(*cur);
         }
     }
     
-    return res;
+    return path;
 }
 
 void do_PWD(connection &c) {
@@ -94,7 +95,7 @@ void do_MKD(connection &c, const char *path) {
     }
 
     std::error_code ec;
-    bool ok = fs::create_directory(c.u.home / target, ec);
+    bool ok = fs::create_directory(c.u->home / target, ec);
     if (ec) {
         respond<ftpd_code::action_fail, action_fail_variant::system_error>
             (c.stream, strerror(ec.value()));
@@ -116,7 +117,7 @@ void do_unlink(connection &c, const char *path, bool is_regular) {
     }
 
     std::error_code ec;
-    bool ok = fs::remove(c.u.home / target, ec);
+    bool ok = fs::remove(c.u->home / target, ec);
     if (ec) {
         respond<ftpd_code::action_fail, action_fail_variant::system_error>
             (c.stream, strerror(ec.value()));

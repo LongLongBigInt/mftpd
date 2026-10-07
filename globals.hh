@@ -18,11 +18,13 @@
 #ifdef FTPD_ENABLE_LOG
     #define DEBUG(FMT, ...) printf("[DEBUG] " FMT "\n", __VA_ARGS__)
     #define INFO(FMT, ...) printf("[INFO] " FMT "\n", __VA_ARGS__)
-    #define WARNING(FMT, ...) fprintf(stderr, "[WARNING] " FMT "\n", __VA_ARGS__)
+    #define WARNING(FMT, ...) printf("[WARNING] " FMT "\n", __VA_ARGS__)
+    #define ERROR(FMT, ...) printf("[ERROR] " FMT "\n", __VA_ARGS__)
 #else
     #define DEBUG(...)
     #define INFO(...)
     #define WARNING(...)
+    #define ERROR(...)
 #endif
 
 namespace fs = std::filesystem;

@@ -3,17 +3,21 @@
 #include "net/sockaddr.hh"
 #include "globals.hh"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <utility>
-#include <vector>
+#include <optional>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
+#include <yaml-cpp/node/node.h>
 #include <yaml-cpp/yaml.h>
 
 #define FTPD_DEFAULT_HOME_PATH "/"
 #define FTPD_DEFAULT_HOST ip::loopback
 #define FTPD_DEFAULT_CONTROL_PORT 21
+#define FTPD_DEFAULT_DATA_PORT 0
 #define FTPD_DEFAULT_MAX_CONNECTIONS 4096
 #define FTPD_DEFAULT_MAX_CONNECTIONS_PER_IP 0
 #define FTPD_DEFAULT_IDLE_TIMEOUT 300
@@ -23,7 +27,7 @@
 #define FTPD_DEFAULT_BYE_MESSAGE \
     "Bye."
 
-bool str2ip(const char *str, in_addr_t &addr) {
+bool parse_ip(const char *str, in_addr_t &addr) {
     in_addr a;
     bool ok = inet_aton(str, &a) == 1;
     if (!ok) return false;
@@ -31,20 +35,46 @@ bool str2ip(const char *str, in_addr_t &addr) {
     return true;
 }
 
-// 这里修改了str；无所谓
-bool parse_CIDR(char *CIDR_str, in_addr_t &addr, in_addr_t &mask) {
-    char *slash = (char *) strchr(CIDR_str, '/');
+bool resolve_dir(YAML::Node node, fs::path &path) {
+    if (!node) return false;
+    std::error_code ec;
+    auto p = fs::path(node.Scalar()).lexically_normal();
+    bool ok = fs::is_directory(p, ec);
+    if (!ok) {
+        WARNING(
+            "config: path '%s' is not a directory or not reachable",
+            node.Scalar().c_str()
+        );
+        return false;
+    }
+    path = p;
+    return true;
+}
+
+// 为了方便，这里直接修改 CIDR_str
+bool parse_CIDR(char *CIDR_str, CIDR &item) {
+    auto &[addr, mask] = item;
+    char *slash = strchr(CIDR_str, '/');
     if (slash) *slash = '\0';
-    if (!str2ip(CIDR_str, addr)) return false;
+    if (!parse_ip(CIDR_str, addr)) return false;
     int prefix = slash ? atoi(slash + 1) : 32;
     if (prefix <= 0 || prefix > 32) return false;
-    mask = -1u << (32 - prefix);
+    mask = 32 - prefix;
     return true;
 }
 
 struct user_info {
     std::string_view name, pass;
     fs::path home;
+
+    user_info(YAML::Node node, const fs::path &default_home): 
+        name(node["name"].Scalar()),
+        pass(node["pass"].Scalar()) 
+    {
+        if (!resolve_dir(node["home"], home)) {
+            home = default_home;
+        }
+    }
 };
 
 struct config
@@ -57,13 +87,16 @@ struct config
 
     in_addr_t pasv_ip;
 
-    int max_connections = 
+    in_port_t port_mode_port =
+        FTPD_DEFAULT_DATA_PORT;
+
+    unsigned int max_connections = 
         FTPD_DEFAULT_MAX_CONNECTIONS;
 
-    int max_connections_per_ip = 
+    unsigned int max_connections_per_ip = 
         FTPD_DEFAULT_MAX_CONNECTIONS_PER_IP;
 
-    int idle_timeout = 
+    unsigned int idle_timeout = 
         FTPD_DEFAULT_IDLE_TIMEOUT;
 
     fs::path default_home = 
@@ -78,7 +111,6 @@ struct config
     void load(const char *path) {
         root = YAML::LoadFile(path);
 
-        // 加载配置字段
         load_ip_value("host", host);
         load_value("port", port);
         load_value("welcome-message", welcome_message);
@@ -88,92 +120,100 @@ struct config
         load_value("max-connections-per-ip", max_connections_per_ip);
         load_value("idle-timeout", idle_timeout);
         load_value("default-home", default_home);
-        load_allowed_ip();
+        load_allowed_ip("allowed-ip");
+        load_users("user");
     }
 
-    user_info get_user(const char *name) {
-        user_info u{};
-        for (YAML::Node node: root["users"]) {
-            if (node["name"].Scalar() == name) {
-                u.name = node["name"].Scalar().c_str();
-                u.pass = node["pass"].Scalar().c_str();
-                if (!get_dir(node["home"], u.home)) {
-                    u.home = default_home;
-                }
-                break;
-            }
-        }
-        return u;
+    bool ip_allowed(in_addr_t addr) {
+        return allowed_ips.empty() || 
+            std::any_of(allowed_ips.begin(), allowed_ips.end(),
+                        [addr](CIDR rule) { return rule.test(addr); });
     }
 
-    bool ip_allowed(ip addr) {
-        if (allowed_ips.empty()) return true;
-        for (auto [base, mask]: allowed_ips) {
-            if ((addr.addr & mask) == base) return true;
-        }
-        return false;
-    }
-
-    bool ip_acceptable(ip addr) {
+    bool ip_acceptable(in_addr_t addr) {
         return max_connections_per_ip == 0 ||
-            G::ip_connections[addr.addr] < max_connections_per_ip;
+            G::ip_connections[addr] < max_connections_per_ip;
     }
 
-    static bool get_dir(YAML::Node node, fs::path &path) {
-        if (!node) return false;
-        std::error_code ec;
-        bool ok = fs::is_directory(node.Scalar(), ec);
-        if (!ok) {
-            return false;
-        }
-        path = node.Scalar();
-        return true;
+    std::optional<user_info> get_user(const char *name) {
+        auto it = users.find(name);
+        if (it == users.end()) return std::nullopt;
+        return it->second;
     }
 
 private:
     YAML::Node root;
-    std::vector<std::pair<in_addr_t, in_addr_t>> allowed_ips;
+    std::vector<CIDR> allowed_ips;
+    std::unordered_map<std::string_view, user_info> users;
 
     bool load_value_(const char *key, auto &dest, auto &&try_load) {
         YAML::Node n = root[key];
         if (!n) return false;
         if (try_load(n, dest)) return true;
-        WARNING("config: bad '%s' value '%s'", key, n.Scalar().c_str());
+        WARNING("config: %s: bad value '%s'", key, n.Scalar().c_str());
         return false;
     }
 
+    // decode() 可能在返回 false 时修改，这里防止其行为
     template <typename T>
     bool load_value(const char *key, T &val) {
-        return load_value_(key, val, YAML::convert<T>::decode);
+        return load_value_(key, val, [](YAML::Node node, T &dest) {
+            T val;
+            bool ok = YAML::convert<T>::decode(node, val);
+            if (ok) dest = val;
+            return ok;
+        });
     }
 
     bool load_value(const char *key, const char * &dest) {
         return load_value_(key, dest, [](YAML::Node node, const char * &dest) {
+            if (!node.IsScalar()) return false;
             dest = node.Scalar().c_str();
             return true;
         });
     }
 
     bool load_value(const char *key, fs::path &path) {
-        return load_value_(key, path, get_dir);
+        return load_value_(key, path, resolve_dir);
     }
 
     bool load_ip_value(const char *key, in_addr_t &addr) {
         return load_value_(key, addr, [](YAML::Node node, in_addr_t &addr) {
-            return str2ip(node.Scalar().c_str(), addr);
+            return parse_ip(node.Scalar().c_str(), addr);
         });
     }
 
-    void load_allowed_ip() {
-        allowed_ips.clear();
-        for (YAML::Node node: root["allowed-ips"]) {
-            in_addr_t addr, mask;
-            if (parse_CIDR((char *) node.Scalar().c_str(), addr, mask)) {
-                allowed_ips.push_back({addr, mask});
+    void load_allowed_ip(const char *key) {
+        for (YAML::Node node : root[key]) {
+            CIDR item;
+            if (parse_CIDR((char *) node.Scalar().c_str(), item)) {
+                allowed_ips.push_back(item);
             } else {
-                WARNING("config: bad 'allowed-ips' entry '%s'",
-                        node.Scalar().c_str());
+                WARNING("config: %s: bad entry '%s'",
+                        key, node.Scalar().c_str());
             }
+        }
+        if (allowed_ips.empty()) {
+            INFO("config: %s: no allowed ip configured, allow all", key);
+        }
+    }
+
+    void load_users(const char *key) {
+        for (YAML::Node node : root[key]) {
+            auto &name = node["name"].Scalar();
+            if (name.empty()) {
+                WARNING("config: %s: missing name, ignore", key);
+                continue;
+            };
+            auto [_, ok] = users.emplace(name, user_info{node, default_home});
+            if (!ok) {
+                WARNING("config: %s: duplicate user '%s', ignore", 
+                    key, name.c_str());
+            }
+        }
+        if (users.empty()) {
+            ERROR("config: %s: no user configured, abort", key);
+            std::exit(EXIT_FAILURE);
         }
     }
 };

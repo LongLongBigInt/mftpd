@@ -4,7 +4,7 @@ port: 2121
 # welcome-message: hello!
 # bye-message: see you
 
-allowed-ips:
+allowed-ip:
   - 127.0.0.1
   - 192.168.1.0/24
 
@@ -15,7 +15,7 @@ allowed-ips:
 
 default-home: /home
 
-users:
+user:
   - name: test
     pass: 123456
     home: /home/scutech

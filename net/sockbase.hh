@@ -3,6 +3,7 @@
 #include "../sys/error.hh"
 #include "../io/handle.hh"
 #include "../io/buf.hh"
+#include "../util.hh"
 
 #include <cerrno>
 #include <cstddef>
@@ -33,17 +34,20 @@ protected:
         return {fd, Addr::from_system(addr)};
     }
 
+    static constexpr int conn_errors[] { 
+        EINPROGRESS,
+        ENETUNREACH,
+        EINTR,
+        ECONNREFUSED,
+        ETIMEDOUT 
+    };
+
     template <typename Addr>
     bool connect_nothrow(Addr addr) {
         auto res = addr.to_system();
         int _ = ::connect(native_handle(), (struct sockaddr *)&res, sizeof res);
         if (_ == 0) return true;
-        constexpr int permitted_errors[] = {
-            EINPROGRESS, ENETUNREACH, EINTR, ECONNREFUSED, ETIMEDOUT
-        };
-        for (int e: permitted_errors) {
-            if (e == errno) return false;
-        }
+        if (is_in(errno, conn_errors)) return false;
         THROW_LATEST;
     }
 
@@ -54,18 +58,20 @@ protected:
         }
     }
 
-    static constexpr int permitted_errors[] = {
-        EAGAIN, EWOULDBLOCK, ECONNRESET, ETIMEDOUT, EINTR, EPIPE
+    static constexpr int rw_errors[] {
+        EAGAIN,
+        EWOULDBLOCK,
+        ECONNRESET,
+        ETIMEDOUT,
+        EINTR,
+        EPIPE
     };
 
     template <typename T>
     ssize_t recv_nothrow(iobuf<T> buf, int flags = 0) {
         // 虽然是nothrow语义，这里只对容忍的错误放行；下同
         ssize_t n = ::recv(native_handle(), buf.base, buf.bytes(), flags);
-        if (n == -1) {
-            for (int e: permitted_errors) {
-                if (e == errno) return n;
-            }
+        if (n == -1 && !is_in(errno, rw_errors)) {
             THROW_LATEST;
         }
         return n;
@@ -74,10 +80,7 @@ protected:
     template <typename T>
     ssize_t send_nothrow(iobuf<T> buf, int flags = 0) {
         ssize_t n = ::send(native_handle(), buf.base, buf.bytes(), flags);
-        if (n == -1) {
-            for (int e: permitted_errors) {
-                if (e == errno) return n;
-            }
+        if (n == -1 && !is_in(errno, rw_errors)) {
             THROW_LATEST;
         }
         return n;

@@ -4,11 +4,11 @@
 
 // 消除循环依赖error
 template <typename E>
-class _Iohandle {
+class iohandle_tmpl {
     int fd_;
     E *evloop_ = nullptr;
 
-    void assign(_Iohandle &other) {
+    void assign(iohandle_tmpl &other) {
         fd_ = other.fd_;
         evloop_ = other.evloop_;
         other.detach();
@@ -21,13 +21,13 @@ protected:
 
 public:
     static constexpr int invalid_handle = -1;
-    _Iohandle(): fd_(invalid_handle) {}
-    _Iohandle(int handle): fd_(handle) {};
-    _Iohandle(_Iohandle &&other) {
+    iohandle_tmpl(): fd_(invalid_handle) {}
+    iohandle_tmpl(int handle): fd_(handle) {};
+    iohandle_tmpl(iohandle_tmpl &&other) {
         assign(other);
     }
-    ~_Iohandle() { if (valid()) close(); }
-    _Iohandle &operator=(_Iohandle &&other) {
+    ~iohandle_tmpl() { if (valid()) close(); }
+    iohandle_tmpl &operator=(iohandle_tmpl &&other) {
         if (fd_ == other.fd_) return *this;
         if (valid()) close();
         assign(other);
@@ -48,4 +48,4 @@ public:
 
 class epoll;
 
-using iohandle = _Iohandle<epoll>;
+using iohandle = iohandle_tmpl<epoll>;

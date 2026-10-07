@@ -3,6 +3,7 @@
 #include "globals.hh"
 #include "config.hh"
 
+#include <optional>
 #include <atomic>
 #include <sys/stat.h>
 
@@ -37,6 +38,10 @@ enum data_commands {
 
 enum transfer_event {
     none, network_err, local_err, aborted, destroy
+};
+
+enum target_type {
+    file_only, dir_only, any_file, non_exist
 };
 
 struct transfer_handler;
@@ -77,7 +82,7 @@ struct connection {
     ip daddr;
 
     // FTP 状态
-    user_info u; /* 用户数据 */
+    std::optional<user_info> u; /* 用户数据 */
     session_state ss = session_state::before_auth;
     transfer_state ts = transfer_state::idle;
     fs::path wd; /* 当前工作目录 */

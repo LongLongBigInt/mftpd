@@ -10,11 +10,11 @@
 void on_new_connection() {
     auto [conn, addr] = G::ctl.accept(SOCK_NONBLOCK);
 
-    if (!G::cfg.ip_allowed(addr)) {
+    if (!G::cfg.ip_allowed(addr.addr)) {
         return; // 或者发送RST
     }
 
-    if (!G::cfg.ip_acceptable(addr)) {
+    if (!G::cfg.ip_acceptable(addr.addr)) {
         respond<ftpd_code::service_not_available>(conn);
         return;
     }
@@ -179,7 +179,7 @@ int main(int argc, char const *argv[])
     while (true) {
         G::skips.clear();
 
-        for (auto [ev, data]: G::ep.wait()) {
+        for (auto [ev, data] : G::ep.wait()) {
             auto [type, connp] = decode_ptr(data);
 
             auto it = G::skips.find(connp);

@@ -74,7 +74,7 @@ void prepare_data_transfer(
     const fs::path &path
 ) {
     c.dcmd = cmd;
-    c.dpath = c.u.home / path;
+    c.dpath = c.u->home / path;
     c.ts = transfer_state::before_transfer;
 
     switch (c.m) {
@@ -175,10 +175,6 @@ bool ensure_permission(connection &c, const fs::path &p) {
     return true;
 }
 
-enum target_type {
-    file_only, dir_only, any_file, non_exist
-};
-
 // 检测给定的目标路径
 // 1. FTP 用户权限是否允许
 // 2. 访问 stat() 是否出错（如果出错，可能路径不存在或程序缺少中间目录访问权限）
@@ -195,7 +191,7 @@ bool ensure_target(
     if (!ensure_permission(c, target_path)) {
         return false;
     }
-    fs::path real_target = (c.u.home / target_path).lexically_normal();
+    fs::path real_target = (c.u->home / target_path).lexically_normal();
     struct stat buf, *st = status_out_p ? status_out_p : &buf;
 
     bool ok = stat(real_target.c_str(), st) == 0;

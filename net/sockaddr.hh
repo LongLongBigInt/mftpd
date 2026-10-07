@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <cstring>
 #include <string>
+#include <sys/socket.h>
 
 struct ip {
     in_port_t port;
@@ -30,4 +31,14 @@ struct ip {
         any = 0x00000000,
         loopback = 0x7f000001,
     };
+};
+
+struct CIDR {
+    in_addr_t base;
+    int mask;
+
+    bool test(in_addr_t addr) {
+        in_addr_t M = -1u << mask;
+        return (addr & M) == (base & M);
+    }
 };
