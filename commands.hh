@@ -5,7 +5,9 @@
 #include "types.hh"
 #include "message.hh"
 #include "internal.hh"
+#include <charconv>
 #include <string_view>
+#include <system_error>
 
 void do_USER(connection &c, const char *name) {
     if (c.ss == session_state::auth) {
@@ -13,21 +15,20 @@ void do_USER(connection &c, const char *name) {
         // 否则不支持重新登录（连接中发送USER的语义有分歧：数据传输是否要断开？）
         // 建议用户使用语义更明确的 (ABOR)+REIN+USER
         if (c.u && c.u->name == name) {
-            respond<ftpd_code::logged_in>(c.stream);
+            c.respond<ftpd_code::logged_in>();
         } else {
-            respond<ftpd_code::invalid_argument,
-                    invalid_argument_variant::relogin>(c.stream);
+            c.respond<ftpd_code::already_logged_in>();
         }
         return;
     }
     c.u = G::cfg.get_user(name);
     c.ss = session_state::need_pass;
-    respond<ftpd_code::require_pass>(c.stream, name);
+    c.respond<ftpd_code::require_pass>(name);
 }
 
 void do_PASS(connection &c, const char *pass) {
     if (c.ss != session_state::need_pass) {
-        respond<ftpd_code::bad_sequence>(c.stream);
+        c.respond<ftpd_code::bad_cmd_sequence>();
         return;
     }
 
@@ -39,12 +40,12 @@ void do_PASS(connection &c, const char *pass) {
 
 pass_fail:
     c.ss = session_state::before_auth;
-    respond<ftpd_code::unauth, unauth_variant::auth_fail>(c.stream);
+    c.respond<ftpd_code::auth_fail>();
     return;
 
 pass_success:
     c.ss = session_state::auth;
-    respond<ftpd_code::logged_in>(c.stream);
+    c.respond<ftpd_code::logged_in>();
 
     DEBUG("Connection %d: User %s logged in",
         c.stream.native_handle(), c.u->name.data());
@@ -70,8 +71,9 @@ std::string get_escaped_path(const char *formal_path) {
 void do_PWD(connection &c) {
     if (!ensure_auth(c)) return;
 
-    respond<ftpd_code::printdir, printdir_variant::pwd>
-        (c.stream, get_escaped_path(c.wd.c_str()).c_str());
+    c.respond<ftpd_code::PWD>(
+        get_escaped_path(c.wd.c_str()).c_str()
+    );
 }
 
 void do_CWD(connection &c, const char *path) {
@@ -83,7 +85,7 @@ void do_CWD(connection &c, const char *path) {
     }
 
     c.wd = std::move(target);
-    respond<ftpd_code::action_ok>(c.stream);
+    c.respond<ftpd_code::action_ok>();
 }
 
 void do_MKD(connection &c, const char *path) {
@@ -97,14 +99,11 @@ void do_MKD(connection &c, const char *path) {
     std::error_code ec;
     bool ok = fs::create_directory(c.u->home / target, ec);
     if (ec) {
-        respond<ftpd_code::action_fail, action_fail_variant::system_error>
-            (c.stream, strerror(ec.value()));
+        c.respond<ftpd_code::action_error>(strerror(ec.value()));
     } else if (!ok) {
-        respond<ftpd_code::action_fail, action_fail_variant::already_exist>
-            (c.stream);
+        c.respond<ftpd_code::target_exist>();
     } else {
-        respond<ftpd_code::printdir, printdir_variant::mkd>
-            (c.stream, get_escaped_path(target.c_str()).c_str());
+        c.respond<ftpd_code::MKD>(get_escaped_path(target.c_str()).c_str());
     }
 }
 
@@ -119,13 +118,11 @@ void do_unlink(connection &c, const char *path, bool is_regular) {
     std::error_code ec;
     bool ok = fs::remove(c.u->home / target, ec);
     if (ec) {
-        respond<ftpd_code::action_fail, action_fail_variant::system_error>
-            (c.stream, strerror(ec.value()));
+        c.respond<ftpd_code::action_error>(strerror(ec.value()));
     } else if (!ok) {
-        respond<ftpd_code::action_fail, action_fail_variant::system_error>
-            (c.stream, strerror(ENOENT));
+        c.respond<ftpd_code::action_error>(strerror(ENOENT));
     } else {
-        respond<ftpd_code::action_ok>(c.stream);
+        c.respond<ftpd_code::action_ok>();
     }
 }
 
@@ -133,39 +130,27 @@ void do_TYPE(connection &c, const char *type) {
     if (!ensure_auth(c)) return;
 
     if (strcasecmp(type, "I") == 0 || strcasecmp(type, "A") == 0) {
-        respond<ftpd_code::common_ok>(c.stream, "TYPE");
+        c.respond<ftpd_code::common_ok>("TYPE");
         return;
     }
 
-    respond<ftpd_code::invalid_argument>(c.stream);
+    c.respond<ftpd_code::invalid_argument>();
 }
 
 ip resolve_PORT_addr(const char *addr_str /* 1,2,3,4,5,6 */) {
-    auto read_u8 = [](const char *str) -> std::tuple<const char *, uint8_t> {
-        unsigned int value = 0;
-        bool has_value = false;
-        for (; isdigit(*str); ++str) {
-            has_value = true;
-            value = value * 10 + (*str - '0');
-            if (value > 255) return {};
-        }
-        if (!has_value) return {};
-        return {str, value};
-    };
-
     ip addr;
     auto &[port, ad] = addr;
     const char sep = ',';
     // 这里我们使用网络序（大端），稍后转化为平台序
     for (int i = 0; i < 6; ++i) {
-        auto [nxt, val] = read_u8(addr_str);
+        auto &dest = i < 4 ? ((uint8_t *) &ad)[i] : ((uint8_t *) &port)[i-4];
+        auto [nxt, ec] = std::from_chars(addr_str, addr_str+3, dest);
         auto next_ok = [&] { return i == 5 ? *nxt == '\0' : *nxt == sep; };
-
-        if (!nxt || !next_ok()) {
+        
+        if (ec != std::errc{} || !next_ok()) {
             port = 0; // port = 0 为无效
             return addr;
         }
-        (i < 4 ? ((char *) &ad)[i] : ((char *) &port)[i-4]) = (char) val;
         addr_str = nxt + 1;
     }
     ad = ntohl(ad);
@@ -180,13 +165,13 @@ void do_PORT(connection &c, const char *addrstr) {
 
     ip addr = resolve_PORT_addr(addrstr);
     if (addr.port == 0) {
-        respond<ftpd_code::invalid_argument>(c.stream);
+        c.respond<ftpd_code::invalid_argument>();
         return;
     }
 
     // TODO: 检查ip是否允许，这里先限制为必须是控制连接同ip
     if (addr.addr != c.addr.addr) {
-        respond<ftpd_code::invalid_argument>(c.stream);
+        c.respond<ftpd_code::invalid_argument>();
         return;
     }
 
@@ -194,7 +179,7 @@ void do_PORT(connection &c, const char *addrstr) {
     c.daddr = addr;
     c.m = transfer_mode::port;
     
-    respond<ftpd_code::common_ok>(c.stream, "PORT");
+    c.respond<ftpd_code::common_ok>("PORT");
 }
 
 void do_PASV(connection &c) {
@@ -212,14 +197,15 @@ void do_PASV(connection &c) {
     in_port_t port = htons(c.daddr.port);
     in_addr_t addr = htonl(c.daddr.addr);
     char *p = (char *)&port, *a = (char *)&addr;
-    respond<ftpd_code::pasv>(c.stream, 
-        a[0], a[1], a[2], a[3], p[0], p[1]);
+
+    c.respond<ftpd_code::PASV>(
+        a[0], a[1], a[2], a[3],
+        p[0], p[1]
+    );
 }
 
 void do_LIST(connection &c, const char *path) {
-    if (!ensure_transferable(c)) {
-        return;
-    }
+    if (!ensure_transferable(c)) return;
 
     const fs::path &target = path ? c.wd / path : c.wd;
     if (!ensure_target(c, target, target_type::any_file, &c.dst)) {
@@ -233,8 +219,7 @@ void do_ABOR(connection &c) {
     if (c.ts != transfer_state::in_transfer) {
         // 如果传输还没有完全建立，尽力而为中断
         abort_transfer_preparation(c);
-        respond<ftpd_code::transfer_finish, 
-                transfer_finish_variant::transfer_abort>(c.stream);
+        c.respond<ftpd_code::ABOR_before_transfer>();
         return;
     }
 
@@ -256,24 +241,22 @@ void do_REIN(connection &c) {
     // 对于before_transfer，这里我们就正常销毁
     if (c.ts != transfer_state::in_transfer) {   
         if (c.ts == transfer_state::before_transfer) {
-            respond<ftpd_code::transfer_not_open,
-                    transfer_not_open_variant::abort_by_user>(c.stream);
+            c.respond<ftpd_code::open_transfer_interrupted>();
         }
         abort_transfer_preparation(c);
     }
     c.ss = session_state::before_auth;
     c.wd.clear();
     // 接待新用户
-    respond<ftpd_code::welcome>(c.stream, G::cfg.welcome_message);
+    c.respond<ftpd_code::welcome>(G::cfg.welcome_message);
 }
 
 bool do_QUIT(connection &c) {
     if (c.ts == transfer_state::before_transfer) {
-        respond<ftpd_code::transfer_not_open,
-                transfer_not_open_variant::abort_by_user>(c.stream);
+        c.respond<ftpd_code::open_transfer_interrupted>();
     }
 
-    respond<ftpd_code::bye>(c.stream, G::cfg.bye_message);
+    c.respond<ftpd_code::bye>(G::cfg.bye_message);
     
     // 如果此时没有数据传输，可以直接close掉
     if (c.ts != transfer_state::in_transfer) {
@@ -311,17 +294,16 @@ bool cmd_dispatch(connection &c, int begin, int sep, int term) {
     auto require_arg = [arg_len, &c](bool required) {
         bool ok = required ^ (arg_len == 0);
         if (!ok) {
-            respond<ftpd_code::invalid_argument>(c.stream);
+            c.respond<ftpd_code::invalid_argument>();
         }
         return ok;
     };
 
     if (cmd_len == 0) {
-        respond<ftpd_code::syntax_error,
-            syntax_error_variant::empty_cmd>(c.stream);
+        c.respond<ftpd_code::empty_cmd>();
     }
     else if (cmd_is("NOOP")) {
-        respond<ftpd_code::common_ok>(c.stream, "NOOP");
+        c.respond<ftpd_code::common_ok>("NOOP");
     }
     else if (cmd_is("USER")) {
         if (require_arg(true)) do_USER(c, arg);
@@ -366,8 +348,7 @@ bool cmd_dispatch(connection &c, int begin, int sep, int term) {
         if (require_arg(false)) return do_QUIT(c);
     }
     else {
-        respond<ftpd_code::syntax_error, 
-                syntax_error_variant::unrecognized_cmd>(c.stream, cmd);
+        c.respond<ftpd_code::unrecognized_cmd>(cmd);
     }
 
     return false;

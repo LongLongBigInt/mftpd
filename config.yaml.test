@@ -18,7 +18,7 @@ default-home: /home
 user:
   - name: test
     pass: 123456
-    home: /home/scutech
+    home: /tmp
 
   - name: visitor
   

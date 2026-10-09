@@ -2,6 +2,7 @@
 
 #include "globals.hh"
 #include "config.hh"
+#include "message.hh"
 
 #include <optional>
 #include <atomic>
@@ -103,10 +104,12 @@ struct connection {
 
     rate_limiter rl;
 
-    connection(sock<tcp_connected, ip> &&stream, ip addr)
-        :stream(std::move(stream)), addr(addr), rl(addr.addr)
+    connection(sock<tcp_connected, ip> &&instream, ip addr):
+        stream(std::move(instream)),
+        laddr(stream.addr()),
+        addr(addr),
+        rl(addr.addr)
     {
-        laddr = this->stream.addr();
         DEBUG("Connection %d: accepted peer %s on %s",
             this->stream.native_handle(), 
             addr.to_string().c_str(),
@@ -116,5 +119,11 @@ struct connection {
     ~connection() {
         G::skips[this] = -1;
         DEBUG("Connection %d: closing", stream.native_handle());
+    }
+
+    // 便利函数
+    template <typename code>
+    void respond(auto... args) {
+        ::respond<code>(stream, args...);
     }
 };

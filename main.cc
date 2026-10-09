@@ -20,7 +20,7 @@ void on_new_connection() {
     }
 
     auto &c = *new connection(std::move(conn), addr);
-    respond<ftpd_code::welcome>(c.stream, G::cfg.welcome_message);
+    c.respond<ftpd_code::welcome>(G::cfg.welcome_message);
 
     G::ep.add(c.stream, { epoll::in, 
         encode_ptr(handle_type::control_stream, &c)});
@@ -49,8 +49,7 @@ bool parse_and_eval_message(connection &c) {
         }
         if (i > 0 && buf[i-1] == '\r' && buf[i] == '\n') {
             if (skip) {
-                respond<ftpd_code::syntax_error, 
-                        syntax_error_variant::message_too_long>(c.stream);
+                c.respond<ftpd_code::message_too_long>();
                 skip = false;
             } else {
                 // 注意此时可能已经关闭了（quit后同一批次的报文）
@@ -143,9 +142,7 @@ void on_PORT_connected(connection &c) {
 
     if (err) {
         c.dstream.close();
-        respond<ftpd_code::transfer_not_open,
-                transfer_not_open_variant::socket_error>
-                (c.stream, strerror(err));
+        c.respond<ftpd_code::open_transfer_error>(strerror(err));
 
         c.m = transfer_mode::unset;
         c.ts = transfer_state::idle;

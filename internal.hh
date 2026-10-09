@@ -23,11 +23,10 @@ decode_ptr(union epoll_data data) {
 bool ensure_auth(connection &c) {
     switch (c.ss) {
         case session_state::need_pass:
-            respond<ftpd_code::bad_sequence>(c.stream);
+            c.respond<ftpd_code::bad_cmd_sequence>();
             return false;
         case session_state::before_auth:
-            respond<ftpd_code::unauth, 
-                unauth_variant::require_auth>(c.stream);
+            c.respond<ftpd_code::require_auth>();
             return false;
         case session_state::auth:
         default:
@@ -37,7 +36,7 @@ bool ensure_auth(connection &c) {
 
 bool ensure_idle(connection &c) {
     if (c.ts != transfer_state::idle) {
-        respond<ftpd_code::bad_sequence>(c.stream);
+        c.respond<ftpd_code::bad_cmd_sequence>();
         return false;
     }
     return true;
@@ -48,8 +47,7 @@ bool ensure_transferable(connection &c) {
     if (!ensure_idle(c)) return false;
 
     if (c.m == transfer_mode::unset) {
-        respond<ftpd_code::transfer_not_open,
-                transfer_not_open_variant::mode_not_set>(c.stream);
+        c.respond<ftpd_code::mode_not_set>();
         return false; 
     }
 
@@ -93,9 +91,7 @@ void prepare_data_transfer(
 
             // 这里只检查同步错误，异步错误留给后面sock.get_error()处理
             if (!ok && errno != EINPROGRESS) {
-                respond<ftpd_code::transfer_not_open,
-                        transfer_not_open_variant::socket_error>
-                        (c.stream, strerror(errno));
+                c.respond<ftpd_code::open_transfer_error>(strerror(errno));
 
                 c.m = transfer_mode::unset;
                 c.ts = transfer_state::idle;
@@ -119,22 +115,19 @@ void complete_data_transfer(connection &c, transfer_event e) {
 
     switch (e) {
         case transfer_event::none:
-            respond<ftpd_code::transfer_finish,
-                    transfer_finish_variant::transfer_ok>(c.stream);
+            c.respond<ftpd_code::transfer_complete>();
             break;
 
         case transfer_event::network_err:
-            respond<ftpd_code::transfer_fail,
-                    transfer_fail_variant::network_error>(c.stream);
+            c.respond<ftpd_code::transfer_network_error>();
             break;
 
         case transfer_event::local_err:
-            respond<ftpd_code::transfer_local_error>(c.stream);
+            c.respond<ftpd_code::transfer_local_error>();
             break;
 
         case transfer_event::aborted:
-            respond<ftpd_code::transfer_fail, 
-                    transfer_fail_variant::user_abort>(c.stream);
+            c.respond<ftpd_code::ABOR_in_transfer>();
             break;
     }
 
@@ -198,24 +191,20 @@ bool ensure_target(
     
     if (ok) {
         if (expected_type == non_exist) {
-            respond<ftpd_code::action_fail, 
-                    action_fail_variant::already_exist>(c.stream);
+            c.respond<ftpd_code::target_exist>();
             return false; 
         }
         if (expected_type == file_only && !S_ISREG(st->st_mode)) {
-            respond<ftpd_code::action_fail, 
-                    action_fail_variant::not_a_file>(c.stream);
+            c.respond<ftpd_code::target_not_file>();
             return false;
         }
         if (expected_type == dir_only && !S_ISDIR(st->st_mode)) {
-            respond<ftpd_code::action_fail,
-                    action_fail_variant::not_a_dir>(c.stream);
+            c.respond<ftpd_code::target_not_dir>();
             return false;
         }
     }
     else if (!(errno == ENOENT && expected_type == non_exist)) {
-        respond<ftpd_code::action_fail,
-                action_fail_variant::system_error>(c.stream, strerror(errno));
+        c.respond<ftpd_code::action_error>(strerror(errno));
         return false;
     }
 

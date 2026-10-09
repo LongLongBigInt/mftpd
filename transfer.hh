@@ -138,8 +138,7 @@ void do_LIST_transfer(connection &c) {
 }
 
 void start_data_transfer(connection &c) {
-    respond<ftpd_code::transfer_open>(
-        c.stream, c.dpath.filename().c_str());
+    c.respond<ftpd_code::transfer_open>(c.dpath.filename().c_str());
 
     c.ts = transfer_state::in_transfer;
     c.wf.store(transfer_event::none);
