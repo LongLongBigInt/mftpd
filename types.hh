@@ -1,12 +1,15 @@
 #pragma once
 
-#include "globals.hh"
 #include "config.hh"
+#include "globals.hh"
 #include "message.hh"
 
-#include <optional>
-#include <atomic>
+#include "p3/io/efd.hh"
+
 #include <sys/stat.h>
+
+#include <atomic>
+#include <optional>
 
 enum handle_type {
     control_acceptor,
@@ -53,7 +56,7 @@ struct rate_limiter {
         if (++G::connections >= G::cfg.max_connections) {
             // 暂时停止接收新连接
             G::ep.del(G::ctl);
-            G::skips[nullptr] = -1; 
+            G::listening = false;
         }
         // ip的拒绝在接收控制连接那里进行
         ++G::ip_connections[ip];
@@ -61,8 +64,9 @@ struct rate_limiter {
     ~rate_limiter() {
         const int delta = G::cfg.max_connections > 100 ? 10 : 0;
         int gc = --G::connections;
-        if (!G::ctl.evloop() && gc < G::cfg.max_connections - delta) {
+        if (!G::listening && gc < G::cfg.max_connections - delta) {
             G::ep.add(G::ctl, { epoll::in, { .u64 = 0x0 } });
+            G::listening = true;
         }
         auto it = G::ip_connections.find(ip);
         if (--it->second == 0) {
@@ -112,8 +116,8 @@ struct connection {
     {
         DEBUG("Connection %d: accepted peer %s on %s",
             this->stream.native_handle(), 
-            addr.to_string().c_str(),
-            laddr.to_string().c_str());
+            addr.string().c_str(),
+            laddr.string().c_str());
     }
 
     ~connection() {

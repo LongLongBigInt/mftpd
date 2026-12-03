@@ -1,12 +1,13 @@
 #pragma once
 
-#include "io/epoll.hh"
-#include "net/tcpsock.hh"
-#include "net/sockaddr.hh"
+#include "p3/io/efd.hh"
+#include "p3/io/epoll.hh"
+#include "p3/net/sockaddr.hh"
+#include "p3/net/tcpsock.hh"
 
-#include <unordered_map>
 #include <cstdio>
 #include <filesystem>
+#include <unordered_map>
 
 #define FTPD_ENABLE_LOG
 
@@ -28,12 +29,14 @@
 #endif
 
 namespace fs = std::filesystem;
+using namespace p3;
 
 namespace G
 {
     epoll ep;
     std::unordered_map<void *, uint32_t> skips;
     sock<tcp_listening, ip> ctl;
+    bool listening = true;
     int connections;
     std::unordered_map<in_addr_t, int> ip_connections;
 }

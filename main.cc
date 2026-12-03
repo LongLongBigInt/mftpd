@@ -1,11 +1,12 @@
-#include "globals.hh"
-#include "types.hh"
-#include "message.hh"
-#include "internal.hh"
 #include "commands.hh"
+#include "globals.hh"
+#include "internal.hh"
+#include "message.hh"
 #include "transfer.hh"
+#include "types.hh"
 
 #include <csignal>
+#include <sys/epoll.h>
 
 void on_new_connection() {
     auto [conn, addr] = G::ctl.accept(SOCK_NONBLOCK);
@@ -29,7 +30,7 @@ void on_new_connection() {
 bool parse_and_eval_message(connection &c) {
     auto &[buf, end, skip] = c.parsing_state;
 
-    ssize_t n = c.stream.recv_nothrow<char>({buf + end, std::end(buf)});
+    ssize_t n = c.stream.recv_nothrow({buf + end, std::end(buf)});
     if (n <= 0) { // eof or error
         if (n == 0) {
             DEBUG("Connection %d: EOF", c.stream.native_handle());
@@ -166,7 +167,7 @@ int main(int argc, char const *argv[])
         .bind_reuse({ G::cfg.port, G::cfg.host })
         .listen(FTPD_BACKLOG);
         
-    INFO("Service listening on %s", G::ctl.addr().to_string().c_str());
+    INFO("Service listening on %s", G::ctl.addr().string().c_str());
 
     G::ep = epoll::create();
 
@@ -175,8 +176,9 @@ int main(int argc, char const *argv[])
 
     while (true) {
         G::skips.clear();
+        struct epoll_event events[64];
 
-        for (auto [ev, data] : G::ep.wait()) {
+        for (auto [ev, data] : G::ep.wait(events)) {
             auto [type, connp] = decode_ptr(data);
 
             auto it = G::skips.find(connp);
@@ -185,7 +187,6 @@ int main(int argc, char const *argv[])
             }
 
             switch (type) {
-
             case handle_type::control_acceptor:
                 if (ev & epoll::in) {
                     on_new_connection();

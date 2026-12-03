@@ -1,11 +1,12 @@
 #pragma once
 
 #include "globals.hh"
-#include "types.hh"
 #include "message.hh"
+#include "types.hh"
+
+#include <sys/stat.h>
 
 #include <cerrno>
-#include <sys/stat.h>
 
 union epoll_data encode_ptr(handle_type type, connection *c) {
     if (type == control_acceptor) return { .u64 = 0 };

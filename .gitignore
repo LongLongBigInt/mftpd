@@ -1,4 +1,3 @@
 .vscode/
-client
-ftpd
-rfc959.txt
+.cache/
+build/

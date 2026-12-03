@@ -1,21 +1,22 @@
 #pragma once
 
 #include "globals.hh"
+#include "internal.hh"
 #include "message.hh"
 #include "types.hh"
-#include "internal.hh"
 
-#include "io/utils.hh"
-#include <cstddef>
+#include "p3/io/efd.hh"
+#include "p3/io/utils.hh"
+
 #include <sys/stat.h>
 
+#include <cstddef>
 #include <filesystem>
-#include <system_error>
 #include <thread>
 
 template <typename T, typename... Args>
 void start_worker(connection &c, Args... args) {
-    set_block(c.dstream);
+    p3::set_block(c.dstream);
     c.ef = efd::create();
     G::ep.add(c.ef, { 
         epoll::in,
@@ -32,13 +33,11 @@ void start_worker(connection &c, Args... args) {
     std::thread(worker, args...).detach();
 }
 
-
-template <typename T>
-size_t format_list(const fs::path &path, const struct stat &st, iobuf<T> buf) {
+size_t format_list(const fs::path &path, const struct stat &st, std::span<char> buf) {
     // TODO: 权限 大小 上次修改时间 文件名 ...
 
-    int sz = snprintf((char *) buf.base, buf.bytes(), "%s\r\n", path.filename().c_str());
-    if (sz < 0 || sz >= buf.bytes()) return 0;
+    int sz = snprintf(buf.data(), buf.size_bytes(), "%s\r\n", path.filename().c_str());
+    if (sz < 0 || sz >= buf.size_bytes()) return 0;
     return sz;
 }
 
@@ -60,7 +59,7 @@ public:
                 if (lstat(it->path().c_str(), &st) == -1) {
                     return poll_result::local_err;
                 }
-                size_t n = format_list<char>(
+                size_t n = format_list(
                     it->path(), st,
                     {buf + off, std::end(buf)}
                 );
@@ -77,7 +76,7 @@ public:
         }
         // 有缓冲区我们就去发送
         if (off) {
-            ssize_t n = c.dstream.send_nothrow<char>({buf + nsend, buf + off});
+            ssize_t n = c.dstream.send_nothrow({buf + nsend, buf + off});
             if (n == -1) {
                 return errno == EAGAIN 
                     ? poll_result::pending
@@ -101,14 +100,14 @@ void do_LIST_transfer(connection &c) {
 
     // 如果不是目录（是单文件项），我们直接传输
     if (!S_ISDIR(c.dst.st_mode)) {
-        set_block(c.dstream);
+        p3::set_block(c.dstream);
         char buf[1024 * 10];
-        size_t n = format_list(c.dpath, c.dst, iobuf{buf});
+        size_t n = format_list(c.dpath, c.dst, buf);
         if (!n) {
             complete_data_transfer(c, transfer_event::local_err);
             return;
         }
-        size_t left = c.dstream.send_exact<char>({buf, n});
+        size_t left = c.dstream.send_exact({buf, n});
         complete_data_transfer(c, left ? 
             transfer_event::network_err : transfer_event::none);
         return;
@@ -129,7 +128,7 @@ void do_LIST_transfer(connection &c) {
     }
 
     // 否则，在事件循环中处理
-    set_nonblock(c.dstream);
+    p3::set_nonblock(c.dstream);
     c.handler = std::make_unique<LIST_handler>(start);
     G::ep.add(c.dstream, {
         epoll::out, 

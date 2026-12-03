@@ -1,7 +1,10 @@
 #pragma once
 
-#include "net/sockaddr.hh"
 #include "globals.hh"
+
+#include "p3/net/sockaddr.hh"
+#include "yaml-cpp/node/node.h"
+#include "yaml-cpp/yaml.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -10,9 +13,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-#include <yaml-cpp/node/node.h>
-#include <yaml-cpp/yaml.h>
 
 #define FTPD_DEFAULT_HOME_PATH "/"
 #define FTPD_DEFAULT_HOST ip::loopback
@@ -52,7 +52,7 @@ bool resolve_dir(YAML::Node node, fs::path &path) {
 }
 
 // 为了方便，这里直接修改 CIDR_str
-bool parse_CIDR(char *CIDR_str, CIDR &item) {
+bool parse_CIDR(char *CIDR_str, p3::CIDR &item) {
     auto &[addr, mask] = item;
     char *slash = strchr(CIDR_str, '/');
     if (slash) *slash = '\0';
@@ -127,7 +127,7 @@ struct config
     bool ip_allowed(in_addr_t addr) {
         return allowed_ips.empty() || 
             std::any_of(allowed_ips.begin(), allowed_ips.end(),
-                        [addr](CIDR rule) { return rule.test(addr); });
+                        [addr](p3::CIDR rule) { return rule.test(addr); });
     }
 
     bool ip_acceptable(in_addr_t addr) {
@@ -143,7 +143,7 @@ struct config
 
 private:
     YAML::Node root;
-    std::vector<CIDR> allowed_ips;
+    std::vector<p3::CIDR> allowed_ips;
     std::unordered_map<std::string_view, user_info> users;
 
     bool load_value_(const char *key, auto &dest, auto &&try_load) {
@@ -185,7 +185,7 @@ private:
 
     void load_allowed_ip(const char *key) {
         for (YAML::Node node : root[key]) {
-            CIDR item;
+            p3::CIDR item;
             if (parse_CIDR((char *) node.Scalar().c_str(), item)) {
                 allowed_ips.push_back(item);
             } else {

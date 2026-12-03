@@ -1,13 +1,15 @@
 #pragma once
 
 #include "globals.hh"
-#include <cerrno>
+
+#include "p3/net/sockaddr.hh"
+#include "p3/net/tcpsock.hh"
+
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "net/sockaddr.hh"
-#include "net/tcpsock.hh"
+#include <cerrno>
 
 #define FTPD_CODE(codename, codevalue, msgfmt) \
 struct codename { \
@@ -130,7 +132,7 @@ void respond(sock<tcp_connected, ip> &stream, auto... args) {
     off = std::min(off + len, sizeof(buf) - 2);
     buf[off++] = '\r';
     buf[off++] = '\n';
-    size_t left = stream.send_exact<char>({buf, off});
+    size_t left = stream.send_exact({buf, off});
     if (left) {
         // FTP协议规定客户端必须在收到上一条消息后才发送新消息
         // 因此合法的连接在响应时缓冲区为空，不会阻塞
