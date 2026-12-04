@@ -9,13 +9,13 @@
 #include <cerrno>
 
 union epoll_data encode_ptr(handle_type type, connection *c) {
-    if (type == control_acceptor) return { .u64 = 0 };
+    if (type == handle_type::control_acceptor) return { .u64 = 0 };
     return { .u64 = (uintptr_t) c | (uintptr_t) type };
 }
 
 std::tuple<handle_type, connection *>
 decode_ptr(union epoll_data data) {
-    if (!data.u64) return { control_acceptor, nullptr };
+    if (!data.u64) return { handle_type::control_acceptor, nullptr };
     uintptr_t p = data.u64 & ~uintptr_t{0b111},
               t = data.u64 & uintptr_t{0b111};
     return { (handle_type) t, (connection *) p };
@@ -148,13 +148,13 @@ void abort_transfer_preparation(connection &c) {
             break;
 
         case transfer_mode::passive:
-            G::skips[&c] |= 1 << handle_type::data_acceptor;
+            G::skips[&c] |= 1 << (int)handle_type::data_acceptor;
             c.dacceptor.close();
             break;
 
         case transfer_mode::port:
             if (c.ts == transfer_state::before_transfer) {
-                G::skips[&c] |= 1 << handle_type::data_connector;
+                G::skips[&c] |= 1 << (int)handle_type::data_connector;
                 c.dstream.close();
             }
             break;
@@ -221,10 +221,10 @@ struct transfer_handler {
     
     static transfer_event result_mapping(poll_result r) {
         switch (r) {
-        case poll_result::complete: return none;
-        case poll_result::network_err: return network_err;
+        case poll_result::complete: return transfer_event::none;
+        case poll_result::network_err: return transfer_event::network_err;
         default:
-        case poll_result::local_err: return local_err;
+        case poll_result::local_err: return transfer_event::local_err;
         }
     }
 

@@ -8,6 +8,8 @@
 #include "p3/net/sockbase.hh"
 
 #include <charconv>
+#include <cstdint>
+#include <netinet/in.h>
 #include <string_view>
 
 void do_USER(connection &c, const char *name) {
@@ -139,24 +141,20 @@ void do_TYPE(connection &c, const char *type) {
 }
 
 ip resolve_PORT_addr(const char *addr_str /* 1,2,3,4,5,6 */) {
-    ip addr;
-    auto &[port, ad] = addr;
+    in_addr_t ad;
+    in_port_t port;
     const char sep = ',';
-    // 这里我们使用网络序（大端），稍后转化为平台序
     for (int i = 0; i < 6; ++i) {
-        auto &dest = i < 4 ? ((uint8_t *) &ad)[i] : ((uint8_t *) &port)[i-4];
-        auto [nxt, ec] = std::from_chars(addr_str, addr_str+3, dest);
+        auto &dest = i < 4 ? ((uint8_t *) &ad)[i] : ((uint8_t *) &port)[i - 4];
+        auto [nxt, ec] = std::from_chars(addr_str, addr_str + 3, dest);
         auto next_ok = [&] { return i == 5 ? *nxt == '\0' : *nxt == sep; };
         
-        if (ec != std::errc{} || !next_ok()) {
-            port = 0; // port = 0 为无效
-            return addr;
+        if (ec != std::errc(0) || !next_ok()) {
+            return {};
         }
-        addr_str = nxt + 1;
+        addr_str = std::next(nxt);
     }
-    ad = ntohl(ad);
-    port = ntohs(port);
-    return addr;
+    return { ntohs(port), ntohl(ad) };
 }
 
 void do_PORT(connection &c, const char *addrstr) {
@@ -197,12 +195,10 @@ void do_PASV(connection &c) {
 
     in_port_t port = htons(c.daddr.port);
     in_addr_t addr = htonl(c.daddr.addr);
-    char *p = (char *)&port, *a = (char *)&addr;
+    auto *p = (uint8_t *)&port, *a = (uint8_t *)&addr;
 
-    c.respond<ftpd_code::PASV>(
-        a[0], a[1], a[2], a[3],
-        p[0], p[1]
-    );
+    c.respond<ftpd_code::PASV>(a[0], a[1], a[2], a[3],
+                               p[0], p[1]);
 }
 
 void do_LIST(connection &c, const char *path) {
@@ -232,7 +228,7 @@ void do_ABOR(connection &c) {
         c.dstream.shutdown(SHUT_RDWR);
     } else {
         // 是事件循环，直接操作；先设置mask
-        G::skips[&c] |= 1 << handle_type::data_stream;
+        G::skips[&c] |= 1 << (int)handle_type::data_stream;
         complete_data_transfer(c, transfer_event::aborted);
     }
 }

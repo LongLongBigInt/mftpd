@@ -11,7 +11,8 @@
 #include <atomic>
 #include <optional>
 
-enum handle_type {
+enum class handle_type
+{
     control_acceptor,
     data_acceptor,
     control_stream,
@@ -20,31 +21,41 @@ enum handle_type {
     worker_event
 };
 
-enum session_state {
+enum class session_state
+{
     before_auth,
     need_pass,
     auth
 };
 
-enum transfer_state {
+enum class transfer_state
+{
     idle,
     before_transfer,
     in_transfer
 };
 
-enum transfer_mode {
+enum class transfer_mode
+{
     unset, port, passive,
 };
 
-enum data_commands {
+enum class data_commands
+{
     list, store, retrieve
 };
 
-enum transfer_event {
-    none, network_err, local_err, aborted, destroy
+enum class transfer_event
+{
+    none,
+    network_err,
+    local_err,
+    aborted,
+    destroy
 };
 
-enum target_type {
+enum target_type
+{
     file_only, dir_only, any_file, non_exist
 };
 

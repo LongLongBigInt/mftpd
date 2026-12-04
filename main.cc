@@ -5,8 +5,9 @@
 #include "transfer.hh"
 #include "types.hh"
 
+#include "p3/io/epoll.hh"
+
 #include <csignal>
-#include <sys/epoll.h>
 
 void on_new_connection() {
     auto [conn, addr] = G::ctl.accept(SOCK_NONBLOCK);
@@ -23,8 +24,9 @@ void on_new_connection() {
     auto &c = *new connection(std::move(conn), addr);
     c.respond<ftpd_code::welcome>(G::cfg.welcome_message);
 
-    G::ep.add(c.stream, { epoll::in, 
-        encode_ptr(handle_type::control_stream, &c)});
+    G::ep.add(c.stream,
+              { epoll::in,
+                  encode_ptr(handle_type::control_stream, &c) });
 }
 
 bool parse_and_eval_message(connection &c) {
@@ -38,7 +40,6 @@ bool parse_and_eval_message(connection &c) {
             DEBUG("Connection %d: %s", 
                 c.stream.native_handle(), strerror(errno));
         }
-        // 尽管不太可能是EAGAIN，但这里还是给它显式处理了（视为false继续）
         return !(n == -1 && errno == EAGAIN);
     }
     end += n;
@@ -53,8 +54,6 @@ bool parse_and_eval_message(connection &c) {
                 c.respond<ftpd_code::message_too_long>();
                 skip = false;
             } else {
-                // 注意此时可能已经关闭了（quit后同一批次的报文）
-                // 需要忽略
                 if (c.closing || cmd_dispatch(c, begin, sep, i-1)) {
                     return true;
                 }
@@ -171,18 +170,19 @@ int main(int argc, char const *argv[])
 
     G::ep = epoll::create();
 
-    G::ep.add(G::ctl, { epoll::in, 
-        encode_ptr(control_acceptor, nullptr) });
+    G::ep.add(G::ctl, 
+              { epoll::in, 
+                  encode_ptr(handle_type::control_acceptor, nullptr) });
 
     while (true) {
         G::skips.clear();
-        struct epoll_event events[64];
+        epoll::event events[64];
 
         for (auto [ev, data] : G::ep.wait(events)) {
             auto [type, connp] = decode_ptr(data);
-
-            auto it = G::skips.find(connp);
-            if (it != G::skips.end() && (it->second & (1 << type))) {
+            
+            if (auto it = G::skips.find(connp); 
+                it != G::skips.end() && (it->second & (1 << (int)type))) {
                 continue;
             }
 

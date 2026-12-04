@@ -134,15 +134,12 @@ void respond(sock<tcp_connected, ip> &stream, auto... args) {
     buf[off++] = '\n';
     size_t left = stream.send_exact({buf, off});
     if (left) {
-        // FTP协议规定客户端必须在收到上一条消息后才发送新消息
-        // 因此合法的连接在响应时缓冲区为空，不会阻塞
-        // 这里我们对轻微的违规（如一些USER+PASS串行化的客户端）不予追究
-        // 但如果发送缓冲区已经大到装不下了，将要阻塞，这里直接shutdown()
-        // 这将发送RST，并且触发epoll::error，留给epoll::in分支做
+        // 控制连接发送缓冲区对于遵守协议的客户端不会阻塞
+        // 如果发生阻塞说明客户端存在协议违规，这里直接关闭并发送 RST
         if (errno == EAGAIN) {
             stream.shutdown(SHUT_RDWR);
         }
         // 其他错误，这里我们不处理，同样留给epoll::in的分支去做
         return;
-    } 
+    }
 }

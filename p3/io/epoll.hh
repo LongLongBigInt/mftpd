@@ -15,6 +15,8 @@ namespace p3
 class epoll: public handle
 {
 public:
+    using event = struct epoll_event;
+
     enum events
     {
         in = EPOLLIN,
@@ -32,22 +34,11 @@ public:
         return ep;
     }
     
-    void add(handle &ih, struct epoll_event e)
-    {
-        P3_TRY(epoll_ctl(native_handle(), EPOLL_CTL_ADD, ih.native_handle(), &e));
-    }
+    void add(handle &h, event e) { ctl(EPOLL_CTL_ADD, h, &e); }
+    void mod(handle &h, event e) { ctl(EPOLL_CTL_MOD, h, &e); }    
+    void del(handle &h) { ctl(EPOLL_CTL_DEL, h, nullptr); }
     
-    void mod(handle &ih, struct epoll_event e)
-    {
-        P3_TRY(epoll_ctl(native_handle(), EPOLL_CTL_MOD, ih.native_handle(), &e));
-    }
-    
-    void del(handle &ih)
-    {
-        P3_TRY(epoll_ctl(native_handle(), EPOLL_CTL_DEL, ih.native_handle(), nullptr));
-    }
-    
-    std::span<struct epoll_event> wait(std::span<struct epoll_event> events)
+    std::span<event> wait(std::span<event> events)
     {
         while (true) {
             int nevent = epoll_wait(native_handle(), events.data(), events.size(), -1);
@@ -57,6 +48,12 @@ public:
             }
             return events.first(nevent);
         }
+    }
+
+private:
+    void ctl(int op, handle &h, event *e)
+    {
+        P3_TRY(epoll_ctl(native_handle(), op, h.native_handle(), e));
     }
 };
 
